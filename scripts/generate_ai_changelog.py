@@ -55,7 +55,7 @@ def generate_changelog(history):
     prompt_template = os.environ.get('CHANGELOG_PROMPT')
     if not prompt_template:
         print("Error: CHANGELOG_PROMPT is not set.")
-        return f"AI Generation Failed: CHANGELOG_PROMPT missing. Raw history:\n\n{history}"[:1000]
+        return f"AI Generation Failed: CHANGELOG_PROMPT missing. Raw history:\n\n{history}"
 
     # Replace placeholders if they exist in the custom prompt
     full_prompt = prompt_template
@@ -73,14 +73,12 @@ def generate_changelog(history):
         for placeholder in ['[TAG_NAME]', '[VERSION]', '[VERSION_NAME]', '[TAG]']:
             text = text.replace(placeholder, TAG_NAME)
 
-        # Enforce 1000 character limit and truncation for Telegram compatibility
-        if len(text) > 1000:
-            text = text[:997] + "..."
-
+        # The full text is kept: GitLab releases get it verbatim and the Telegram
+        # upload switches to a .txt attachment when it does not fit a caption.
         return text
     except Exception as e:
         print(f"Error calling Gemini API: {e}")
-        return f"AI Generation Failed. Raw history:\n\n{history}"[:1000]
+        return f"AI Generation Failed. Raw history:\n\n{history}"
 
 def main():
     print(f"Generating AI changelog for {TAG_NAME}...")

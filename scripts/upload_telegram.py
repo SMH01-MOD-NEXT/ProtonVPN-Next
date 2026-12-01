@@ -1,7 +1,9 @@
 import os
+import re
 import asyncio
 import glob
 import subprocess
+import tempfile
 from telethon import TelegramClient
 from telethon.sessions import StringSession
 
@@ -25,6 +27,40 @@ REPO_NAME = os.environ.get('CI_PROJECT_NAME', 'ProtonVPN-Next')
 BRANCH = os.environ.get('CI_COMMIT_BRANCH', 'unknown')
 EVENT = os.environ.get('CI_PIPELINE_SOURCE', 'manual')
 TAG = os.environ.get('CI_COMMIT_TAG')
+
+# Telegram limits media captions to 1024 characters; keep headroom for Markdown entities.
+CAPTION_LIMIT = 1000
+
+
+def read_changelog(path='changelog.txt'):
+    """Returns the full changelog text, or an empty string when it is missing or unreadable."""
+    if not os.path.exists(path):
+        return ""
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            return f.read().strip()
+    except Exception as e:
+        print(f"Error reading {path}: {e}")
+        return ""
+
+
+def changelog_fits_caption(changelog, limit=CAPTION_LIMIT):
+    """True when the changelog can be sent as the APK caption without truncation."""
+    return len(changelog) <= limit
+
+
+def changelog_file_name(tag):
+    """File name for the changelog attachment; the tag is sanitised for file systems."""
+    safe_tag = re.sub(r'[^A-Za-z0-9._-]+', '_', tag or 'unknown').strip('._') or 'unknown'
+    return f"changelog-{safe_tag}.txt"
+
+
+def long_changelog_caption(tag, flavor, build_type, file_name):
+    """Short APK caption used when the full changelog goes out as a separate file."""
+    return (
+        f"📦 **{REPO_NAME} {tag}** ({flavor} {build_type})\n"
+        f"📝 **Changelog:** `{file_name}`"
+    )
 
 def get_commit_summary():
     """
@@ -95,6 +131,12 @@ async def main():
     commit_summary = get_commit_summary()
     commit_label = "Commits" if "\n" in commit_summary else "Commit"
 
+    # Use the AI-generated changelog for tags (releases/pre-releases) if available.
+    # Short changelogs stay in the caption; long ones are sent in full as a .txt file.
+    ai_changelog = read_changelog() if TAG else ""
+    changelog_as_file = bool(ai_changelog) and not changelog_fits_caption(ai_changelog)
+    changelog_name = changelog_file_name(TAG)
+
     for apk_path in apk_files:
         file_name = os.path.basename(apk_path)
 
@@ -111,21 +153,9 @@ async def main():
 
         tag_str = f"\n🏷️ **Tag:** `{TAG}`" if TAG else ""
 
-        # Use AI-generated changelog for tags (releases/pre-releases) if available
-        ai_changelog = ""
-        if TAG and os.path.exists('changelog.txt'):
-            try:
-                with open('changelog.txt', 'r', encoding='utf-8') as f:
-                    ai_changelog = f.read().strip()
-            except Exception as e:
-                print(f"Error reading changelog.txt: {e}")
-
-        if TAG and ai_changelog:
-            # Clean AI changelog for Telegram (limit length to stay within 1024 char caption limit)
-            max_len = 1000
-            if len(ai_changelog) > max_len:
-                ai_changelog = ai_changelog[:max_len-3] + "..."
-
+        if changelog_as_file:
+            caption = long_changelog_caption(TAG, flavor, build_type, changelog_name)
+        elif ai_changelog:
             caption = ai_changelog
         else:
             caption = (
@@ -157,7 +187,29 @@ async def main():
             print("2. If CHAT_ID is a channel/group, ensure it starts with '-' or '-100'.")
             print("3. Ensure the Bot is an administrator in the channel/group with 'Post Messages' permission.")
 
+    if changelog_as_file:
+        await send_changelog_file(client, ai_changelog, changelog_name)
+
     await client.disconnect()
+
+async def send_changelog_file(client, changelog, file_name):
+    """Sends the full changelog as a UTF-8 .txt document (Telegram files have no caption limit)."""
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = os.path.join(temp_dir, file_name)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(changelog + "\n")
+        try:
+            print(f"Uploading {file_name} ({len(changelog)} chars) to {CHAT_ID}...")
+            await client.send_file(
+                CHAT_ID,
+                path,
+                caption=f"📝 **Changelog {TAG}**",
+                parse_mode='md',
+                force_document=True
+            )
+            print(f"Upload successful: {file_name}")
+        except Exception as e:
+            print(f"Error during upload of {file_name}: {e}")
 
 if __name__ == '__main__':
     asyncio.run(main())

@@ -294,7 +294,8 @@ create-official-release:
     - echo "Creating official release for $CI_COMMIT_TAG"
   release:
     name: 'Official Release $CI_COMMIT_TAG'
-    description: '$(cat changelog.txt)'
+    # A file path makes release-cli read the full changelog (artifact of generate-changelog).
+    description: './changelog.txt'
     tag_name: '$CI_COMMIT_TAG'
     assets:
       links:
@@ -318,7 +319,8 @@ create-pre-release:
     - echo "Creating pre-release for $CI_COMMIT_TAG"
   release:
     name: 'Pre-release $CI_COMMIT_TAG'
-    description: '$(cat changelog.txt)'
+    # A file path makes release-cli read the full changelog (artifact of generate-changelog).
+    description: './changelog.txt'
     tag_name: '$CI_COMMIT_TAG'
     assets:
       links:
