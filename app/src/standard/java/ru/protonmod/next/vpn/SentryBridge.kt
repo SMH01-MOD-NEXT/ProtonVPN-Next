@@ -36,12 +36,20 @@ object SentryBridge {
      */
     fun getSentryDsn(): String = getSentryDsnNative()
 
+    /** Native checks re-run periodically; one event per distinct detection and process is enough. */
+    private val reportedSecurityEvents: MutableSet<String> =
+        java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     /**
      * Reports a security event to Sentry Android.
      * Called from native code.
      */
     @JvmStatic
     fun reportSecurityEvent(event: String) {
+        // Local log and Logs explorer only. ProtonLogger.e captured the same text a second time as
+        // an ERROR message, which split every detection into duplicate issues (ANDROID-141/1ZQ/1ZR).
+        ProtonLogger.w("Security", event)
+        if (!reportedSecurityEvents.add(event)) return
         val sentryEvent = SentryEvent().apply {
             message = Message().apply {
                 message = event
@@ -50,10 +58,10 @@ object SentryBridge {
             logger = "security"
             setTag("category", "security")
             setTag("tamper_detected", "true")
+            // Group by the detection kind (text before ':'), not by the detail that follows it.
+            fingerprints = listOf("security-event", event.substringBefore(':'))
         }
         Sentry.captureEvent(sentryEvent)
-        // Also ensure it goes to the Logs explorer
-        ProtonLogger.e("Security", event)
     }
 
     /**
