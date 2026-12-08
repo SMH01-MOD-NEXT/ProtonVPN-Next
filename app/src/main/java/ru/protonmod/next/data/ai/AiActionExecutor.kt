@@ -41,6 +41,14 @@ class AiActionExecutor @Inject constructor(
 ) {
     fun parseProposal(jsonString: String): AiResult = try {
         AiResult.ProposalReady(AiProposalParser.parse(jsonString))
+    } catch (error: IllegalArgumentException) {
+        // The model answered with an empty or invalid proposal (ANDROID-25J). The UI already
+        // explains it, and it is not an app defect, so it stays out of error reports.
+        ProtonLogger.w(TAG, "AI returned an unusable proposal: ${error.message}")
+        AiResult.Error(error.message ?: "Failed to parse AI response")
+    } catch (error: org.json.JSONException) {
+        ProtonLogger.w(TAG, "AI returned malformed JSON: ${error.message}")
+        AiResult.Error(error.message ?: "Failed to parse AI response")
     } catch (error: Exception) {
         ProtonLogger.e(TAG, "Failed to parse AI proposal", error)
         AiResult.Error(error.message ?: "Failed to parse AI response")
