@@ -71,6 +71,14 @@ class SecureDnsResolver @Inject constructor(
         /** Ceiling for the whole DoH stage, however many providers are racing. */
         const val DOH_RACE_TIMEOUT_MS = 7_000L
 
+        /**
+         * How long the race keeps waiting for an address after a provider has
+         * answered NXDOMAIN. Filtering providers (Quad9, dns0.eu) say NXDOMAIN
+         * for names they block, so an unfiltered one gets a short chance to
+         * contradict them before the name is declared nonexistent.
+         */
+        const val DOH_NEGATIVE_GRACE_MS = 1_500L
+
         const val DOT_TIMEOUT_MS = 5_000
 
         /**
@@ -160,6 +168,11 @@ class SecureDnsResolver @Inject constructor(
      *
      * Losing entries are cancelled as soon as a winner appears, so a blocked
      * provider's timeout is never waited on.
+     *
+     * An NXDOMAIN received over DoH is an authenticated answer, so it ends the
+     * lookup with [UnknownHostException] instead of falling through to DoT and
+     * the system resolver: those cannot know better, and on networks that
+     * block 853 the DoT stage alone used to burn ~15 s per nonexistent name.
      */
     private fun raceDoh(
         hostname: String,
@@ -167,41 +180,65 @@ class SecureDnsResolver @Inject constructor(
     ): List<InetAddress>? {
         if (providers.isEmpty()) return null
 
-        val completion = ExecutorCompletionService<List<InetAddress>>(raceExecutor)
+        val completion = ExecutorCompletionService<DohAnswer>(raceExecutor)
         val pending = providers.map { provider ->
             completion.submit { resolveOverDoh(provider, hostname) }
         }
 
-        val deadline = System.currentTimeMillis() + DOH_RACE_TIMEOUT_MS
+        var deadline = System.currentTimeMillis() + DOH_RACE_TIMEOUT_MS
+        var negative = false
         try {
-            repeat(providers.size) {
+            var received = 0
+            while (received < providers.size) {
                 val remaining = deadline - System.currentTimeMillis()
-                if (remaining <= 0) return null
+                if (remaining <= 0) break
 
-                val finished = completion.poll(remaining, TimeUnit.MILLISECONDS) ?: return null
-                val answers = try {
+                val finished = completion.poll(remaining, TimeUnit.MILLISECONDS) ?: break
+                received++
+                val answer = try {
                     finished.get()
                 } catch (e: Exception) {
-                    emptyList()
+                    DohAnswer(emptyList())
                 }
 
-                if (answers.isNotEmpty() && !hijackGuard.isPoisoned(answers)) return answers
+                if (answer.addresses.isNotEmpty() && !hijackGuard.isPoisoned(answer.addresses)) {
+                    return answer.addresses
+                }
+                if (answer.negative && !negative) {
+                    negative = true
+                    deadline = minOf(deadline, System.currentTimeMillis() + DOH_NEGATIVE_GRACE_MS)
+                }
             }
-            return null
         } finally {
             pending.forEach { it.cancel(true) }
         }
+
+        if (negative) {
+            throw UnknownHostException("$hostname does not exist (NXDOMAIN over encrypted DNS)")
+        }
+        return null
     }
 
     private fun resolveOverDoh(
         provider: DnsProviders.Provider,
         hostname: String,
-    ): List<InetAddress> = try {
-        dohClientFor(provider).lookup(hostname)
+    ): DohAnswer = try {
+        DohAnswer(dohClientFor(provider).lookup(hostname))
+    } catch (e: UnknownHostException) {
+        ProtonLogger.d(TAG, "DoH ${provider.displayName} failed for $hostname: ${e.message}")
+        // OkHttp wraps transport failures with a cause; a bare exception means
+        // the provider answered over TLS and the name has no addresses.
+        DohAnswer(emptyList(), negative = e.cause == null)
     } catch (e: Exception) {
         ProtonLogger.d(TAG, "DoH ${provider.displayName} failed for $hostname: ${e.message}")
-        emptyList()
+        DohAnswer(emptyList())
     }
+
+    /** One provider's verdict; [negative] means it answered and the name does not exist. */
+    private class DohAnswer(
+        val addresses: List<InetAddress>,
+        val negative: Boolean = false,
+    )
 
     /**
      * Builds — once per provider — the DoH client.
