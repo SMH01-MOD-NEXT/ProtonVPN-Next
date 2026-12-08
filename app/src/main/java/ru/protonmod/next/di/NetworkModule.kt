@@ -403,7 +403,12 @@ object NetworkModule {
                         val port = settings.getApiProxyPortSync()
                         try {
                             val address = InetSocketAddress.createUnresolved(host, port)
-                            return mutableListOf(Proxy(Proxy.Type.SOCKS, address))
+                            // ByeDPI only reshapes packets on the way out; it adds no anonymity.
+                            // When its local listener is down (stopped, crashed, not started yet)
+                            // every API call died with ECONNREFUSED on 127.0.0.1 (ANDROID-1ZJ/1ZK).
+                            // OkHttp tries routes in order, so DIRECT is used only after the local
+                            // proxy has refused the connection.
+                            return mutableListOf(Proxy(Proxy.Type.SOCKS, address), Proxy.NO_PROXY)
                         } catch (e: Exception) {
                             ProtonLogger.e("NetworkModule", "Failed to create proxy address: $host:$port", e)
                         }
@@ -430,7 +435,8 @@ object NetworkModule {
             }
 
             override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) {
-                ProtonLogger.e("NetworkModule", "Proxy connection failed for $uri: ${ioe?.message}")
+                // Expected while a bypass proxy is unreachable; OkHttp moves on to the next route.
+                ProtonLogger.w("NetworkModule", "Proxy connection failed for $uri: ${ioe?.message}")
             }
         }
 
