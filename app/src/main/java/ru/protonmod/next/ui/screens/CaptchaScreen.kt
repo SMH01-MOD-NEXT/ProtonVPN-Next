@@ -48,6 +48,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -333,7 +334,8 @@ fun CaptchaScreen(
                                     error: android.webkit.WebResourceError?
                                 ) {
                                     super.onReceivedError(view, request, error)
-                                    ProtonLogger.e("CaptchaScreen", "WebView Error (${error?.errorCode}): ${error?.description}")
+                                    // net::ERR_* page errors describe the user's network (ANDROID-20M/243/25Z).
+                                    ProtonLogger.w("CaptchaScreen", "WebView Error (${error?.errorCode}): ${error?.description}")
                                     isLoading = false
                                 }
 
@@ -355,10 +357,13 @@ fun CaptchaScreen(
                                                        originalUrl.contains("protonvpn.ch") ||
                                                        originalUrl.contains("protonvpn.com")
 
-                                    if (request.method == "GET" && isProtonDomain) {
+                                    // WebView also hands over URLs OkHttp cannot parse (e.g. "https://Google/..."); those must
+                                    // fall through to WebView instead of throwing inside the interceptor (ANDROID-26N).
+                                    val parsedUrl = originalUrl.toHttpUrlOrNull()
+                                    if (request.method == "GET" && isProtonDomain && parsedUrl != null) {
                                         try {
                                             val okRequest = Request.Builder()
-                                                .url(originalUrl)
+                                                .url(parsedUrl)
                                                 .apply {
                                                     val headersMap = request.requestHeaders ?: emptyMap()
                                                     headersMap.forEach { (key, value) ->
@@ -449,7 +454,12 @@ fun CaptchaScreen(
 
                                             return WebResourceResponse(mimeType, encoding, 200, "OK", responseHeaders, bodyStream)
                                         } catch (e: Exception) {
-                                            ProtonLogger.e("CaptchaScreen", "Proxy/DoH Error for $originalUrl", e)
+                                            if (e is java.io.IOException) {
+                                                // Unreachable or filtered network, WebView retries on its own.
+                                                ProtonLogger.w("CaptchaScreen", "Proxy/DoH request failed for $originalUrl: ${e.message}")
+                                            } else {
+                                                ProtonLogger.e("CaptchaScreen", "Proxy/DoH Error for $originalUrl", e)
+                                            }
                                         }
                                     }
                                     return super.shouldInterceptRequest(view, request)
