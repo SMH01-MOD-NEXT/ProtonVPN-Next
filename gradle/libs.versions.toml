@@ -1,5 +1,5 @@
 [versions]
-agp = "9.6.0-alpha02"
+agp = "9.6.0-alpha07"
 kotlin = "2.4.21"
 ksp = "2.3.13"
 hilt = "2.60.1"

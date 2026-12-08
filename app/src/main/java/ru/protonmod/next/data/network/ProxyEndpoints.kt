@@ -7,7 +7,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Single authoritative registry used by API routing and the IP-service catalogue. */
 object ProxyEndpoints {
-    const val CLOUDFLARE_URL = "https://protonvpn-next-web.smh01.workers.dev/api"
+    const val CLOUDFLARE_URL = "https://pkvnext.smh01.workers.dev/api"
     const val CLOUDFLARE_SITE_URL = "https://home.smh01.net.eu.org/"
     const val DENO_URL = "https://protonvpn-next-web--main.smh01-mirrors.deno.net/api/"
     data class BuiltIn(val id: String, val titleRes: Int, val bases: List<String>, val locationApi: Boolean = false)
