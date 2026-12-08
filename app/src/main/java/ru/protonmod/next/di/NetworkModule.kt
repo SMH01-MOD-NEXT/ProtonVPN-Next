@@ -45,6 +45,7 @@ import ru.protonmod.next.data.network.ApiBypassSocketFactory
 import ru.protonmod.next.data.network.AuthLoggingInterceptor
 import ru.protonmod.next.data.network.DohFallbackInterceptor
 import ru.protonmod.next.data.network.DohFallbackStore
+import ru.protonmod.next.data.network.dns.AddressFamilyFilter
 import ru.protonmod.next.data.network.dns.SecureDnsResolver
 import ru.protonmod.next.data.network.MirrorTrustManager
 import ru.protonmod.next.data.network.NetworkConstants
@@ -303,7 +304,14 @@ object NetworkModule {
             } catch (e: Exception) {
                 // Log network errors for debugging lifecycle issues
                 if (e is SocketTimeoutException || e is ConnectException) {
-                    ProtonLogger.w("NetworkModule", "Network timeout during ${newRequest.url}: ${e.message}")
+                    // OkHttp reports the first route that failed and attaches the other
+                    // routes as suppressed exceptions. With fast fallback the first one is
+                    // often an instant IPv6 failure, while the real cause (for example an
+                    // IPv4 connect timeout) is only in the suppressed list.
+                    val describe = { t: Throwable -> listOfNotNull(t.message, t.cause?.message).joinToString(": ") }
+                    val otherRoutes = e.suppressed.joinToString("; ") { describe(it) }
+                    val suffix = if (otherRoutes.isEmpty()) "" else " | other routes: $otherRoutes"
+                    ProtonLogger.w("NetworkModule", "Network timeout during ${newRequest.url}: ${describe(e)}$suffix")
                 }
                 throw e
             }
@@ -379,9 +387,20 @@ object NetworkModule {
                 result.addAll(secureDnsResolver.lookup(hostname))
             }
 
-            // Prefer IPv4 over IPv6 to avoid ENETUNREACH on IPv4-only networks.
-            // OkHttp connects in the order addresses are returned, so placing IPv4
-            // first ensures it is tried before any IPv6 address.
+            // OkHttp 5 fast fallback reorders addresses itself (IPv6 first, then
+            // alternating), so the sort below does not decide the connect order.
+            // On a network without an IPv6 default route the IPv6 answers can only
+            // fail with ENETUNREACH, and OkHttp then reports that IPv6 error instead
+            // of the real IPv4 failure, so drop them.
+            val routable = AddressFamilyFilter.filter(
+                result.toList(),
+                AddressFamilyFilter.isIpv6Routable(
+                    context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                )
+            )
+            result.clear()
+            result.addAll(routable)
+            // Still useful when fast fallback is off: OkHttp then follows this order.
             result.sortWith(compareBy { if (it is Inet4Address) 0 else 1 })
 
             // Log the resolve result for debugging connectivity issues in restricted regions
