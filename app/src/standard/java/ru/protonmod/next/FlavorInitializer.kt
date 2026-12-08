@@ -18,24 +18,14 @@
 package ru.protonmod.next
 
 import android.content.Context
-import io.sentry.Hint
-import io.sentry.SentryEvent
 import io.sentry.android.core.SentryAndroid
-import retrofit2.HttpException
 import ru.protonmod.next.data.local.SettingsManager
-import ru.protonmod.next.data.repository.ProtonApiException
 import ru.protonmod.next.utils.PiiScrubber
 import ru.protonmod.next.utils.ProtonLogger
 import ru.protonmod.next.utils.SentryCrashReporter
 import ru.protonmod.next.utils.SentryEventSanitizer
+import ru.protonmod.next.utils.SentryNoiseFilter
 import ru.protonmod.next.vpn.SentryBridge
-import java.io.EOFException
-import java.io.IOException
-import java.net.SocketException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
-import javax.net.ssl.SSLHandshakeException
-import kotlinx.coroutines.CancellationException
 
 /**
  * Common initializer for the application (Sentry-enabled).
@@ -66,7 +56,7 @@ object FlavorInitializer {
             options.isEnableScopeSync = false
             options.isSendDefaultPii = false
 
-            options.setBeforeSend { event, hint ->
+            options.setBeforeSend { event, _ ->
                 val currentCrashEnabled = settingsManager.isCrashReportsEnabledSync()
                 val currentNonFatalEnabled = settingsManager.isNonFatalEnabledSync()
                 
@@ -76,8 +66,11 @@ object FlavorInitializer {
                 // breadcrumbs, logs, metrics, tracing and replay remain opt-in.
                 if (!event.isCrashed && !currentNonFatalEnabled) return@setBeforeSend null
 
-                // Filter out common network noise that is not actionable
-                if (shouldFilterNetworkNoise(event, hint)) return@setBeforeSend null
+                // Drop network, OS and upstream-server noise that is not actionable.
+                if (SentryNoiseFilter.isNoise(event)) return@setBeforeSend null
+                // Retrofit HTTP failures carry no in-app frames; the endpoint path tells which
+                // API answered (ANDROID-1YY: 404 without any hint of the request).
+                SentryNoiseFilter.httpFailureTags(event.throwable).forEach { (key, value) -> event.setTag(key, value) }
 
                 event.message?.let {
                     it.message = PiiScrubber.scrub(it.message)
@@ -136,47 +129,6 @@ object FlavorInitializer {
 
         // Set the Sentry reporter in ProtonLogger
         ProtonLogger.crashReporter = SentryCrashReporter()
-    }
-
-    /**
-     * HTTP statuses the Proton API returns for situations the UI already handles and explains:
-     * expired sessions, restricted access, wrong credentials, captcha/human-verification steps and
-     * rate limiting. Reporting them buries real defects under user-driven noise.
-     */
-    private val EXPECTED_HTTP_CODES = setOf(400, 401, 403, 408, 409, 422, 429)
-
-    /** Guards against a self-referencing cause chain. */
-    private const val MAX_CAUSE_DEPTH = 16
-
-    @JvmStatic
-    private fun shouldFilterNetworkNoise(event: SentryEvent, hint: Hint): Boolean {
-        var throwable = event.throwable ?: return false
-
-        // Coroutines and Retrofit routinely wrap transport failures and cancellations, so the
-        // interesting type is often a cause rather than the exception that was captured.
-        var depth = 0
-        while (depth++ < MAX_CAUSE_DEPTH) {
-            if (isNetworkNoise(throwable)) return true
-            throwable = throwable.cause ?: return false
-        }
-        return false
-    }
-
-    @JvmStatic
-    private fun isNetworkNoise(throwable: Throwable): Boolean = when (throwable) {
-        is HttpException -> throwable.code() in EXPECTED_HTTP_CODES
-        is ProtonApiException -> throwable.code in EXPECTED_HTTP_CODES
-        is SocketTimeoutException,
-        is SocketException,
-        is UnknownHostException,
-        is SSLHandshakeException,
-        is CancellationException,
-        is EOFException -> true
-        is IOException -> {
-            val msg = throwable.message?.lowercase() ?: ""
-            msg.contains("socket") || msg.contains("connection") || msg.contains("reset")
-        }
-        else -> false
     }
 
     @JvmStatic
