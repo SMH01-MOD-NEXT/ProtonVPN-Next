@@ -90,8 +90,16 @@ class NetworkMonitor @Inject constructor(
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .build()
-        connectivityManager.registerNetworkCallback(request, networkCallback)
-        
+        // Some Android 11 builds throw SecurityException ("Package android does not belong to
+        // <uid>") here when the system starts the process for a tile, widget or always-on VPN
+        // (ANDROID-249/26H/24C). Without the callback the monitor keeps the initial snapshot
+        // below instead of crashing app start-up.
+        try {
+            connectivityManager.registerNetworkCallback(request, networkCallback)
+        } catch (error: RuntimeException) {
+            ProtonLogger.w(TAG, "Network callback registration rejected: ${error.message}")
+        }
+
         val initialInternet = checkNetworkAvailability()
         _isNetworkAvailable.value = initialInternet
         lastInternetState = initialInternet
@@ -99,15 +107,21 @@ class NetworkMonitor @Inject constructor(
         _isVpnActive.value = checkVpnAvailability()
     }
 
-    private fun checkNetworkAvailability(): Boolean {
-        val activeNetwork = connectivityManager.activeNetwork ?: return false
-        val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork) ?: return false
-        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    private fun checkNetworkAvailability(): Boolean =
+        activeCapabilities()?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+
+    private fun checkVpnAvailability(): Boolean =
+        activeCapabilities()?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+
+    /** The Android 11 SecurityException described in [init] can surface from these getters too. */
+    private fun activeCapabilities(): NetworkCapabilities? = try {
+        connectivityManager.activeNetwork?.let(connectivityManager::getNetworkCapabilities)
+    } catch (error: SecurityException) {
+        ProtonLogger.w(TAG, "Network state query rejected: ${error.message}")
+        null
     }
 
-    private fun checkVpnAvailability(): Boolean {
-        val activeNetwork = connectivityManager.activeNetwork ?: return false
-        val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork) ?: return false
-        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+    private companion object {
+        const val TAG = "NetworkMonitor"
     }
 }
