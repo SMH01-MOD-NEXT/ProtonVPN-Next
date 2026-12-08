@@ -67,14 +67,15 @@ class TokenAuthenticator @Inject constructor(
         // A failed request may be retried once. If the replacement token is also rejected,
         // return the second 401 instead of refreshing indefinitely.
         if (response.responseCount >= 2) {
-            ProtonLogger.e(TAG, "Aborting refresh cycle: replacement token was also rejected for $requestUrl.")
+            ProtonLogger.w(TAG, "Aborting refresh cycle: replacement token was also rejected for $requestUrl.")
             return null
         }
 
         // Read the current session synchronously
         val session = runBlocking(Dispatchers.IO) { sessionManager.getSession() }
         if (session == null || session.refreshToken.isNullOrEmpty() || session.sessionId.isNullOrEmpty()) {
-            ProtonLogger.e(TAG, "Token refresh failed: No valid session found in DB")
+            // Normal after logout or a revoked session; the UI sends the user back to login.
+            ProtonLogger.w(TAG, "Token refresh failed: No valid session found in DB")
             return null
         }
 

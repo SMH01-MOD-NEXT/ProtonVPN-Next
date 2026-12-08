@@ -113,7 +113,8 @@ class DohFallbackInterceptor @Inject constructor(
                 }
                 return response
             } catch (retryException: IOException) {
-                ProtonLogger.e("DohFallback", "Retry for $originalHost failed even with DoH fallback IP: ${retryException.message}")
+                // The network itself is unreachable or filtered; callers surface this to the user.
+                ProtonLogger.w("DohFallback", "Retry for $originalHost failed even with DoH fallback IP: ${retryException.message}")
                 throw retryException
             }
         }

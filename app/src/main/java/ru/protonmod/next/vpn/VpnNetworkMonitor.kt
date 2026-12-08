@@ -102,7 +102,9 @@ class VpnNetworkMonitor @Inject constructor(
                 .build()
             connectivityManager.registerNetworkCallback(request, networkCallback)
         } catch (error: Exception) {
-            ProtonLogger.e(TAG, "Failed to register network callback", error)
+            // Known Android 11 SecurityException (ANDROID-249/26H); the monitor degrades to
+            // on-demand queries, so this is not worth an error report.
+            ProtonLogger.w(TAG, "Failed to register network callback: ${error.message}")
         }
     }
 

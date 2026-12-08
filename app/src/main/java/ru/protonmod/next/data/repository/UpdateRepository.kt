@@ -59,30 +59,19 @@ class UpdateRepository @Inject constructor(
         val contentType = response.headers()["Content-Type"] ?: ""
 
         if (!response.isSuccessful || body == null) {
-            val errorBody = response.errorBody()?.string()?.take(200)
-            ProtonLogger.crashReporter?.captureMessage(
-                "OTA update fetch failed: HTTP ${response.code()} from $url",
-                "ERROR",
-                mapOf(
-                    "ota_url" to url,
-                    "http_status" to response.code().toString(),
-                    "error_body_preview" to (errorBody ?: "(empty)")
-                )
-            )
+            // Mirrors answer 403/5xx while the free host or Cloudflare is down (ANDROID-207/205).
+            // The other mirror is queried in parallel, so this is a warning, not an app defect.
+            ProtonLogger.w("UpdateRepository", "OTA update fetch failed: HTTP ${response.code()} from $url")
             throw HttpException(response)
         }
 
         if (!contentType.contains("application/json", ignoreCase = true)) {
             val bodyPreview = body.string().take(200)
-            ProtonLogger.crashReporter?.captureMessage(
-                "OTA endpoint returned non-JSON response (Content-Type: '$contentType'). " +
-                "URL may have been tampered. URL: $url",
-                "ERROR",
-                mapOf(
-                    "ota_url" to url,
-                    "content_type" to contentType,
-                    "response_body_preview" to bodyPreview
-                )
+            // Captive portals and ISP block pages answer with HTML (ANDROID-21M). Rejecting the
+            // response below is the protection that matters; reporting it only produced noise.
+            ProtonLogger.w(
+                "UpdateRepository",
+                "OTA endpoint returned non-JSON response (Content-Type: '$contentType') from $url"
             )
             throw IllegalStateException(
                 "OTA update URL '$url' returned non-JSON content (Content-Type: '$contentType'). " +
@@ -127,11 +116,16 @@ class UpdateRepository @Inject constructor(
                         }
                     }
                 } catch (e: HttpException) {
-                    val errorBody = e.response()?.errorBody()?.string()
-                    ProtonLogger.e("UpdateRepository", "HTTP ${e.code()} from $url: $errorBody", e)
+                    // Already logged by fetchUpdateResponse; the other mirror may still answer.
+                    null
+                } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                    throw e
+                } catch (e: kotlinx.serialization.SerializationException) {
+                    // A reachable mirror serving malformed metadata is a real publishing defect.
+                    ProtonLogger.e("UpdateRepository", "Malformed update metadata from $url", e)
                     null
                 } catch (e: Exception) {
-                    ProtonLogger.e("UpdateRepository", "Failed to fetch updates from $url", e)
+                    ProtonLogger.w("UpdateRepository", "Failed to fetch updates from $url: ${e.message}")
                     null
                 }
             }
