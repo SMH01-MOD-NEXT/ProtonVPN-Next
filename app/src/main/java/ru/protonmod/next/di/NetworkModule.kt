@@ -172,7 +172,6 @@ object NetworkModule {
                     "*.protonvpn.ch",
                     "*.protonvpn.com",
                     "*.protonmail.com",
-                    "*.qzz.io",
                     "*.netlify.app",
                     "*.deno.net"
                 ).forEach { host ->
@@ -335,7 +334,7 @@ object NetworkModule {
                         NetworkConstants.PROXY_SPKI_PINS
             val isIp = hostname.matches(Regex("""\d+\.\d+\.\d+\.\d+"""))
             
-            if (isIp || hostname.endsWith(".qzz.io") || hostname.endsWith(".netlify.app") || 
+            if (isIp || hostname.endsWith(".netlify.app") || 
                 hostname.endsWith(".deno.net") ||
                 hostname.endsWith(".proton.me") || hostname.endsWith(".protonmail.ch") ||
                 hostname.endsWith(".protonvpn.ch") || hostname.endsWith(".protonvpn.com") ||

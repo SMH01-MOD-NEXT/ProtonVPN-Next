@@ -45,7 +45,6 @@ class UpdateRepository @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
     private val updateUrls = listOf(
-        context.getString(R.string.url_ota_mirror_1),
         context.getString(R.string.url_ota_mirror_2)
     )
 
