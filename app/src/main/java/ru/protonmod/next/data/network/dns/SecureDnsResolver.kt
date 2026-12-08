@@ -224,11 +224,14 @@ class SecureDnsResolver @Inject constructor(
         hostname: String,
     ): DohAnswer = try {
         DohAnswer(dohClientFor(provider).lookup(hostname))
+    } catch (e: InterruptedException) {
+        // Another provider won the race and this lookup was cancelled: not a
+        // failure worth logging.
+        Thread.currentThread().interrupt()
+        DohAnswer(emptyList())
     } catch (e: UnknownHostException) {
         ProtonLogger.d(TAG, "DoH ${provider.displayName} failed for $hostname: ${e.message}")
-        // OkHttp wraps transport failures with a cause; a bare exception means
-        // the provider answered over TLS and the name has no addresses.
-        DohAnswer(emptyList(), negative = e.cause == null)
+        DohAnswer(emptyList(), negative = isEncryptedNegativeAnswer(e))
     } catch (e: Exception) {
         ProtonLogger.d(TAG, "DoH ${provider.displayName} failed for $hostname: ${e.message}")
         DohAnswer(emptyList())
@@ -351,4 +354,29 @@ private fun literalOrNull(host: String): InetAddress? {
     } catch (e: Exception) {
         null
     }
+}
+
+/**
+ * Message OkHttp 5 gives a DoH lookup whose response was decoded but carried no
+ * address records (NOERROR with an empty answer section).
+ */
+internal const val OKHTTP_EMPTY_ANSWER_PREFIX = "DNS returned no addresses for"
+
+/**
+ * True when [e] means a DoH provider answered and the name has no addresses,
+ * as opposed to the provider being unreachable or refusing the query.
+ *
+ * OkHttp 5.5 reports a decoded NXDOMAIN as a bare [UnknownHostException] (no
+ * message, no cause) and an empty NOERROR answer with
+ * [OKHTTP_EMPTY_ANSWER_PREFIX]. Transport failures, HTTP errors and SERVFAIL
+ * surface differently, and OkHttp's own refusals (bootstrap mismatch, private
+ * host) carry other text. Anything else counts as an unreachable provider, so
+ * an OkHttp upgrade that changes these shapes costs the slower DoT and system
+ * fallback rather than a false NXDOMAIN. DohNegativeAnswerTest pins the shapes
+ * against the bundled OkHttp.
+ */
+internal fun isEncryptedNegativeAnswer(e: UnknownHostException): Boolean {
+    if (e.cause != null) return false
+    val message = e.message ?: return true
+    return message.startsWith(OKHTTP_EMPTY_ANSWER_PREFIX)
 }
