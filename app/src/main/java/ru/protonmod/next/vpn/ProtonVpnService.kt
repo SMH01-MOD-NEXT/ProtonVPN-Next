@@ -252,7 +252,7 @@ class ProtonVpnService : VpnService(), CommandServerHandler {
             // Already initializing or done; just wait for the deferred to complete elsewhere.
             return
         }
-        val workingDir = getExternalFilesDir(null)?.takeIf { it.exists() || it.mkdirs() } ?: filesDir
+        val workingDir = getExternalFilesDir(null)?.takeIf(::isWritableDirectory) ?: filesDir
         val options = SetupOptions().apply {
             basePath = filesDir.absolutePath
             workingPath = workingDir.absolutePath
@@ -291,6 +291,19 @@ class ProtonVpnService : VpnService(), CommandServerHandler {
             libboxInitDeferred.completeExceptionally(t)
         }
     }
+
+    /**
+     * Libbox opens its crash log in workingPath. Some OEM and adopted-storage setups report an
+     * external files directory that exists but rejects writes with EACCES (ANDROID-287), so the
+     * directory is probed before it is handed to the engine.
+     */
+    private fun isWritableDirectory(dir: java.io.File): Boolean = runCatching {
+        if (!dir.exists() && !dir.mkdirs()) return@runCatching false
+        val probe = java.io.File(dir, ".libbox-write-probe")
+        probe.writeText("")
+        probe.delete()
+        true
+    }.getOrDefault(false)
 
     override fun onBind(intent: Intent): IBinder? = super.onBind(intent)
 
