@@ -20,7 +20,7 @@ object IpEchoSources {
     private val publicServices = listOf(
         Service("proton", Kind.PROTON, titleRes = R.string.ip_lookup_proton, urls = listOf("https://api.protonvpn.ch/vpn/v1/location")),
         Service("api.myip.com", Kind.PUBLIC, titleRes = R.string.ip_lookup_myip, urls = listOf("https://api.myip.com")),
-        Service("freeipapi", Kind.PUBLIC, titleRes = R.string.ip_lookup_freeipapi, urls = listOf("https://freeipapi.com/api/json")),
+        Service("freeipapi", Kind.PUBLIC, titleRes = R.string.ip_lookup_freeipapi, urls = listOf("https://free.freeipapi.com/api/v1/json")),
     )
 
     fun catalogue(eventsJson: String = "", selectedUrl: String = "", selectedName: String = ""): List<Service> {

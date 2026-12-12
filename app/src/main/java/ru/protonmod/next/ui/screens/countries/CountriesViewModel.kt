@@ -223,7 +223,7 @@ class CountriesViewModel @Inject constructor(
             val host = ru.protonmod.next.vpn.ProxyLinkParser.inspectLink(link).server
             val ip = java.net.InetAddress.getAllByName(host).firstOrNull { !it.isSiteLocalAddress && !it.isLoopbackAddress && !it.isLinkLocalAddress && !it.isAnyLocalAddress }
                 ?: return@withContext "" to ""
-            val url = okhttp3.HttpUrl.Builder().scheme("https").host("freeipapi.com").addPathSegments("api/json").addPathSegment(ip.hostAddress!!).build()
+            val url = okhttp3.HttpUrl.Builder().scheme("https").host("free.freeipapi.com").addPathSegments("api/v1/json").addPathSegment(ip.hostAddress!!).build()
             val client = okhttp3.OkHttpClient.Builder().callTimeout(10, java.util.concurrent.TimeUnit.SECONDS).build()
             client.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { response ->
                 if (!response.isSuccessful) return@withContext "" to ""
