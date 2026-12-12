@@ -58,23 +58,31 @@ object NetShieldSources {
     val downloadableCategories: List<NetShieldCategory> =
         NetShieldCategory.entries.filterNot { it == NetShieldCategory.CUSTOM }
 
+    private const val HAGEZI_TIF_MEDIUM_URL =
+        "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/tif.medium.txt"
+
     val defaults: Map<NetShieldCategory, String> = mapOf(
-        NetShieldCategory.MALWARE to "https://urlhaus.abuse.ch/downloads/hostfile/",
+        NetShieldCategory.MALWARE to HAGEZI_TIF_MEDIUM_URL,
         NetShieldCategory.ADS to "https://adaway.org/hosts.txt",
         NetShieldCategory.TRACKERS to "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt",
         NetShieldCategory.ADULT to "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn/hosts",
+    )
+
+    /**
+     * Endpoints that permanently stopped serving lists. abuse.ch retired keyless URLhaus downloads
+     * (HTTP 410 Gone), so a stored selection of it falls back to the default instead of failing
+     * every update.
+     */
+    private val retiredUrls: Set<String> = setOf(
+        "urlhaus.abuse.ch/downloads/hostfile",
     )
 
     private val allDownloadable = downloadableCategories.toSet()
 
     val presets: List<NetShieldSourcePreset> = listOf(
         NetShieldSourcePreset(
-            "urlhaus", "URLhaus", "https://urlhaus.abuse.ch/downloads/hostfile/",
-            setOf(NetShieldCategory.MALWARE)
-        ),
-        NetShieldSourcePreset(
             "hagezi-tif-medium", "HaGeZi Threat Intelligence",
-            "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/tif.medium.txt",
+            HAGEZI_TIF_MEDIUM_URL,
             setOf(NetShieldCategory.MALWARE)
         ),
         NetShieldSourcePreset(
@@ -138,7 +146,7 @@ object NetShieldSources {
 
     /** The URL actually downloaded for a category. */
     fun resolve(category: NetShieldCategory, config: NetShieldSourceConfig): String {
-        config.customUrls[category]?.takeIf(String::isNotBlank)?.let { return it.trim() }
+        config.customUrls[category]?.trim()?.takeIf { it.isNotBlank() && !isRetired(it) }?.let { return it }
         preset(config.presetIds[category])?.takeIf { category in it.categories }?.let { return it.url }
         return defaults.getValue(category)
     }
@@ -148,6 +156,14 @@ object NetShieldSources {
         return downloadableCategories
             .filter { it in preset.categories }
             .fold(config) { acc, category -> acc.withPreset(category, presetId) }
+    }
+
+    /** True for list endpoints that are known to be permanently gone. */
+    fun isRetired(url: String): Boolean {
+        val normalized = url.trim().lowercase()
+            .removePrefix("https://").removePrefix("http://")
+            .substringBefore('?').substringBefore('#').trimEnd('/')
+        return normalized in retiredUrls
     }
 
     fun isValidUrl(value: String): Boolean {
@@ -160,9 +176,14 @@ object NetShieldSources {
         if (raw.isBlank()) return NetShieldSourceConfig()
         val dto = runCatching { json.decodeFromString<NetShieldSourceConfigDto>(raw) }.getOrNull()
             ?: return NetShieldSourceConfig()
+        // Selections of removed presets or retired endpoints fall back to the category default.
         return NetShieldSourceConfig(
-            presetIds = dto.presets.mapNotNull { (key, value) -> category(key)?.let { it to value } }.toMap(),
-            customUrls = dto.urls.mapNotNull { (key, value) -> category(key)?.let { it to value } }.toMap(),
+            presetIds = dto.presets.mapNotNull { (key, value) ->
+                category(key)?.takeIf { preset(value)?.categories?.contains(it) == true }?.let { it to value }
+            }.toMap(),
+            customUrls = dto.urls.mapNotNull { (key, value) ->
+                category(key)?.takeIf { !isRetired(value) }?.let { it to value }
+            }.toMap(),
         )
     }
 

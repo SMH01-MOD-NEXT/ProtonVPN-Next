@@ -272,15 +272,19 @@ fun NetShieldSettingsScreen(
                                     }
                                 }
 
+                                val listError = state.lists.error ?: state.lists.failures.entries
+                                    .map { (category, reason) -> "${stringResource(categoryTitle(category))}: $reason" }
+                                    .joinToString("; ")
+                                    .takeIf(String::isNotEmpty)
                                 AnimatedVisibility(
-                                    visible = state.lists.error != null,
+                                    visible = listError != null,
                                     enter = fadeIn() + expandVertically(),
                                     exit = fadeOut() + shrinkVertically(),
                                 ) {
                                     Text(
                                         text = stringResource(
                                             R.string.netshield_lists_error,
-                                            state.lists.error.orEmpty(),
+                                            listError.orEmpty(),
                                         ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = colors.notificationError,

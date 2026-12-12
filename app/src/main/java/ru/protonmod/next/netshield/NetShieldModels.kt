@@ -50,4 +50,6 @@ data class NetShieldListState(
     val isImporting: Boolean = false,
     val importedCount: Int? = null,
     val error: String? = null,
+    /** Categories whose provider could not be refreshed; they keep their previous list. */
+    val failures: Map<NetShieldCategory, String> = emptyMap(),
 )

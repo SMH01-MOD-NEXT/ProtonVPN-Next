@@ -138,42 +138,61 @@ class LocalNetShield @Inject constructor(
     }
 
     suspend fun updateLists(): Result<Int> = updateMutex.withLock {
-        _listState.update { it.copy(isUpdating = true, error = null) }
-        val sources = currentSources()
+        _listState.update { it.copy(isUpdating = true, error = null, failures = emptyMap()) }
+        val config = currentConfig()
+        val sources = currentSources(config)
         withContext(Dispatchers.IO) {
             runCatching {
-                // Download and validate every source before replacing any active file.
-                val updated = sources.associate { source ->
-                    val parsed = NetShieldDomainParser.parse(download(source.url))
-                        .filterNot { domain -> source.category in COMPATIBILITY_FILTERED_CATEGORIES && blocksProtectedDomain(domain) }
-                        .toSet()
-                    check(parsed.isNotEmpty()) { "${source.category}: empty rule list" }
-                    source.category to parsed
-                }.toMutableMap()
+                // Each source is downloaded and validated on its own, so a dead provider only
+                // keeps its previous list instead of blocking the update of every category.
+                val outcome = NetShieldListFetcher.fetch(
+                    sources = sources.associate { it.category to it.url },
+                    previous = domains,
+                    download = ::download,
+                    isFiltered = { category, domain ->
+                        category in COMPATIBILITY_FILTERED_CATEGORIES && blocksProtectedDomain(domain)
+                    },
+                )
+                if (outcome.lists.isEmpty()) {
+                    _listState.update { it.copy(isUpdating = false, failures = outcome.failures) }
+                    return@runCatching null
+                }
 
-                // Ad lists often include a small number of analytics entries. Keep category
-                // counters deterministic by assigning overlaps to ads and only the remainder to trackers.
-                updated[NetShieldCategory.TRACKERS] = updated.getValue(NetShieldCategory.TRACKERS) -
-                    updated.getValue(NetShieldCategory.ADS)
-
-                sources.forEach { source -> writeRuleSet(source.fileName, updated.getValue(source.category)) }
+                sources.filter { it.category in outcome.lists }
+                    .forEach { source -> writeRuleSet(source.fileName, outcome.lists.getValue(source.category)) }
+                domains = domains + outcome.lists
                 val custom = domains[NetShieldCategory.CUSTOM].orEmpty()
-                domains = updated + (NetShieldCategory.CUSTOM to custom)
-                val count = updated.values.sumOf(Set<String>::size)
+                val count = NetShieldSources.downloadableCategories.sumOf { domains[it].orEmpty().size }
                 val now = System.currentTimeMillis()
-                preferences.edit()
+                val editor = preferences.edit()
                     .putLong(KEY_UPDATED_AT, now)
                     .putInt(KEY_DOMAIN_COUNT, count)
-                    .putInt(KEY_SOURCE_VERSION, SOURCE_VERSION)
-                    .putString(KEY_SOURCE_FINGERPRINT, NetShieldSources.fingerprint(currentConfig()))
-                    .apply()
+                // Only a complete refresh marks the provider set as current; otherwise the failed
+                // categories are retried on the next check.
+                if (outcome.failures.isEmpty()) {
+                    editor.putInt(KEY_SOURCE_VERSION, SOURCE_VERSION)
+                        .putString(KEY_SOURCE_FINGERPRINT, NetShieldSources.fingerprint(config))
+                }
+                editor.apply()
                 _listState.update {
-                    NetShieldListState(lastUpdatedAt = now, domainCount = count, customDomainCount = custom.size)
+                    NetShieldListState(
+                        lastUpdatedAt = now,
+                        domainCount = count,
+                        customDomainCount = custom.size,
+                        failures = outcome.failures,
+                    )
                 }
                 count
-            }.onFailure { error ->
-                _listState.update { it.copy(isUpdating = false, error = error.message ?: error.javaClass.simpleName) }
-            }
+            }.fold(
+                onSuccess = { count ->
+                    count?.let { Result.success(it) }
+                        ?: Result.failure(IllegalStateException("no filter list could be updated"))
+                },
+                onFailure = { error ->
+                    _listState.update { it.copy(isUpdating = false, error = error.message ?: error.javaClass.simpleName) }
+                    Result.failure(error)
+                },
+            )
         }
     }
 
@@ -308,8 +327,7 @@ class LocalNetShield @Inject constructor(
     private suspend fun currentConfig(): NetShieldSourceConfig =
         NetShieldSources.decode(settingsManager.netShieldSources.first())
 
-    private suspend fun currentSources(): List<Source> {
-        val config = currentConfig()
+    private fun currentSources(config: NetShieldSourceConfig): List<Source> {
         return NetShieldSources.downloadableCategories.map { category ->
             Source(category, NetShieldSources.resolve(category, config), fileName(category))
         }

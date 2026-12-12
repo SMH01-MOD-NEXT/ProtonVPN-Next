@@ -390,7 +390,7 @@ private fun sourceLabel(state: NetShieldSettingsUiState, category: NetShieldCate
     else -> NetShieldSources.preset(state.sources.presetIds[category])?.displayName ?: state.sourceUrl(category)
 }
 
-private fun categoryTitle(category: NetShieldCategory): Int = when (category) {
+internal fun categoryTitle(category: NetShieldCategory): Int = when (category) {
     NetShieldCategory.MALWARE -> R.string.netshield_category_malware
     NetShieldCategory.ADS -> R.string.netshield_category_ads
     NetShieldCategory.TRACKERS -> R.string.netshield_category_trackers
