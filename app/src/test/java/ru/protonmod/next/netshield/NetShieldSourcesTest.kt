@@ -18,6 +18,38 @@ class NetShieldSourcesTest {
     }
 
     @Test
+    fun `malware default is a keyless list that is still served`() {
+        val malware = NetShieldSources.defaults.getValue(NetShieldCategory.MALWARE)
+
+        assertEquals(NetShieldSources.preset("hagezi-tif-medium")!!.url, malware)
+        assertFalse(NetShieldSources.isRetired(malware))
+        assertTrue(NetShieldSources.presets.none { NetShieldSources.isRetired(it.url) })
+        assertTrue(NetShieldSources.defaults.values.none(NetShieldSources::isRetired))
+    }
+
+    @Test
+    fun `retired urlhaus selections fall back to the default`() {
+        assertTrue(NetShieldSources.isRetired("https://urlhaus.abuse.ch/downloads/hostfile/"))
+        assertTrue(NetShieldSources.isRetired(" HTTP://urlhaus.abuse.ch/downloads/hostfile "))
+
+        val stored = """{"presets":{"MALWARE":"urlhaus","ADS":"adaway"},"urls":{"ADULT":"https://urlhaus.abuse.ch/downloads/hostfile/"}}"""
+        val config = NetShieldSources.decode(stored)
+
+        assertEquals(mapOf(NetShieldCategory.ADS to "adaway"), config.presetIds)
+        assertTrue(config.customUrls.isEmpty())
+        assertEquals(
+            NetShieldSources.defaults.getValue(NetShieldCategory.MALWARE),
+            NetShieldSources.resolve(NetShieldCategory.MALWARE, config)
+        )
+
+        val typed = NetShieldSourceConfig().withCustomUrl(NetShieldCategory.MALWARE, "https://urlhaus.abuse.ch/downloads/hostfile/")
+        assertEquals(
+            NetShieldSources.defaults.getValue(NetShieldCategory.MALWARE),
+            NetShieldSources.resolve(NetShieldCategory.MALWARE, typed)
+        )
+    }
+
+    @Test
     fun `custom list is not a downloadable category`() {
         assertFalse(NetShieldCategory.CUSTOM in NetShieldSources.downloadableCategories)
     }
